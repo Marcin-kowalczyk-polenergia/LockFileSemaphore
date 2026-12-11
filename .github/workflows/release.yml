@@ -60,6 +60,20 @@ jobs:
       - run: python -m pip install pytest dist/*.${{ matrix.format }}
       - run: python -m pip check
       - run: python -I -m pytest -q -rs tests
+  ci-passed:
+    name: ci-passed
+    needs: [build, test]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the build and every matrix test to pass
+        env:
+          BUILD_RESULT: ${{ needs.build.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          echo "Build result: $BUILD_RESULT"
+          echo "Test matrix result: $TEST_RESULT"
+          test "$BUILD_RESULT" = "success" && test "$TEST_RESULT" = "success"
   publish:
     needs: [build, test]
     if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'Marcin-kowalczyk-polenergia/LockFileSemaphore'
