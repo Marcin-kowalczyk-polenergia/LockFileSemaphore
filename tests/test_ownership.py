@@ -152,6 +152,18 @@ def test_interrupted_initialization(path, monkeypatch, zero):
         assert path.exists()
 
 
+def test_verbose_acquisition_failure_releases_lock(path, monkeypatch):
+    def fail(message):
+        raise BrokenPipeError("output closed")
+
+    monkeypatch.setattr(core, "print", fail, raising=False)
+    with pytest.raises(BrokenPipeError, match="output closed"):
+        with FileLock(path, verbose=True):
+            pytest.fail("entered the critical section despite output failure")
+    with FileLock(path, timeout=0, max_lock_age=None):
+        assert path.exists()
+
+
 def test_verify_failure_preserves_changed_data(path, monkeypatch):
     read = core._read_token
     def replace(p):

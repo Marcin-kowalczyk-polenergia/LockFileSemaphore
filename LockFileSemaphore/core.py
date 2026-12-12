@@ -112,9 +112,14 @@ def begin_semaphore_ops(
                 raise
         else:
             _initialize(path, lock_fd)
-            if verbose:
-                print(f"Lock acquired: {path}")
-            return lock_fd
+            try:
+                if verbose:
+                    print(f"Lock acquired: {path}")
+                return lock_fd
+            except BaseException:
+                # The caller never received the descriptor and cannot release it.
+                end_semaphore_ops(path, lock_fd)
+                raise
 
         if final_attempt or (timeout > 0 and time.monotonic() >= deadline):
             break
