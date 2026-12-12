@@ -1,3 +1,4 @@
+import json
 from importlib.metadata import distribution
 from pathlib import Path
 import tarfile
@@ -7,7 +8,9 @@ import LockFileSemaphore
 
 def test_installed():
     dist = distribution("LockFileSemaphore")
-    assert dist.version == "3.1.0"
+    manifest = Path(__file__).resolve().parents[1] / ".release-please-manifest.json"
+    expected_version = json.loads(manifest.read_text(encoding="utf-8"))["."]
+    assert dist.version == expected_version
     assert not dist.requires
     assert Path(LockFileSemaphore.__file__).resolve() == Path(dist.locate_file("LockFileSemaphore/__init__.py")).resolve()
 
