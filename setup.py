@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="LockFileSemaphore",
-    version="3.1.0",
+    version="3.1.1",
     author="Marcin Kowalczyk",
     description="Robust file-based semaphore with stale lock recovery and context manager support.",
     long_description=open("README.md", encoding="utf-8").read(),
