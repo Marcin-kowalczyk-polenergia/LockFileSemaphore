@@ -5,25 +5,58 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      publish:
-        description: Publish a NEW version to PyPI after approval
-        type: boolean
-        default: false
+      release_tag:
+        description: Existing release tag to publish (leave empty for CI only)
+        type: string
+        required: false
 permissions:
   contents: read
 
 jobs:
   build:
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.release_tag && '0' || '1' }}
+      - name: Select the source commit
+        id: source
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/main" ]]
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            commit=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+            git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+            git checkout --detach "$commit"
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
       - run: python -m pip install build twine
       - run: python -m build
+      - name: Verify the release tag and package versions
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from packaging.utils import parse_sdist_filename, parse_wheel_filename
+
+          dist = Path("dist")
+          wheel, = dist.glob("*.whl")
+          sdist, = dist.glob("*.tar.gz")
+          for path, parse in [(wheel, parse_wheel_filename), (sdist, parse_sdist_filename)]:
+              name, version, *_ = parse(path.name)
+              if name != "lockfilesemaphore" or f"v{version}" != os.environ["RELEASE_TAG"]:
+                  raise SystemExit(f"{path.name} does not match the release tag")
       - run: python -m twine check --strict dist/*
       - uses: actions/upload-artifact@v7
         with:
@@ -50,6 +83,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          ref: ${{ needs.build.outputs.source_sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
@@ -76,7 +110,7 @@ jobs:
           test "$BUILD_RESULT" = "success" && test "$TEST_RESULT" = "success"
   publish:
     needs: [build, test]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'Marcin-kowalczyk-polenergia/LockFileSemaphore'
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main' && github.repository == 'Marcin-kowalczyk-polenergia/LockFileSemaphore'
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
