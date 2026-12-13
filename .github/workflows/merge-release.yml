@@ -1,0 +1,79 @@
+name: Merge tested release PR
+on:
+  workflow_run:
+    workflows: ['Test and release', 'Sandbox tests and verification']
+    types: [completed]
+    branches: [release-please--branches--main]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  merge:
+    if: >-
+      (github.repository == 'Marcin-kowalczyk-polenergia/RC-SANDBOX-LFS' ||
+       github.repository == 'Marcin-kowalczyk-polenergia/RC-SANDBOX-ECH' ||
+       github.repository == 'Marcin-kowalczyk-polenergia/LockFileSemaphore' ||
+       github.repository == 'Marcin-kowalczyk-polenergia/ExcelCSVParseHelper') &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/release.yml'
+    runs-on: ubuntu-24.04
+    environment: release-bot
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      # No checkout, artifacts, caches or code from the PR in this privileged job.
+      - name: Validate the successful run and current release PR
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          branch=release-please--branches--main
+          gh api "$api/actions/runs/$RUN_ID/jobs?per_page=100" |
+            jq -e 'any(.jobs[]; .name == "ci-passed" and .conclusion == "success")' >/dev/null
+          pr=$(gh api "$api/pulls?state=open&base=main&head=$GITHUB_REPOSITORY_OWNER:$branch" |
+            jq -ce --arg repo "$GITHUB_REPOSITORY" --arg sha "$HEAD_SHA" --arg branch "$branch" '
+              select(length == 1) | .[0] |
+              select(.draft == false and .user.login == "mk-polenergia-release-bot[bot]" and
+                .head.repo.full_name == $repo and .head.ref == $branch and .head.sha == $sha and
+                .base.ref == "main" and .base.repo.full_name == $repo and
+                (.title | test("^chore[(]main[)]: release [0-9]+[.][0-9]+[.][0-9]+$")))')
+          number=$(jq -r .number <<<"$pr")
+          version=$(jq -r '.title | split(" ")[-1]' <<<"$pr")
+          gh api "$api/compare/main...$HEAD_SHA" |
+            jq -e '.behind_by == 0 and .ahead_by > 0' >/dev/null
+          gh api "$api/pulls/$number/files?per_page=100" |
+            jq -e --arg v "$version" '
+              (map(.filename) | sort) == [".release-please-manifest.json","CHANGELOG.md","setup.py"] and
+              all(.[]; .status == "modified") and
+              any(.[]; .filename == "setup.py" and .additions == 1 and .deletions == 1 and
+                (.patch | split("\n") | index("+    version=\"" + $v + "\",") != null)) and
+              any(.[]; .filename == ".release-please-manifest.json" and .additions == 1 and .deletions == 1 and
+                (.patch | split("\n") | index("+  \".\": \"" + $v + "\"") != null))' >/dev/null
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+      - name: Squash only the tested revision under normal branch protections
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.guard.outputs.number }}
+          VERSION: ${{ steps.guard.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh api --method PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" \
+            -f sha="$HEAD_SHA" -f merge_method=squash \
+            -f "commit_title=chore(main): release $VERSION (#$PR)" |
+            jq -e '.merged == true'
