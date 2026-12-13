@@ -14,16 +14,23 @@ jobs:
   release:
     if: github.repository == 'Marcin-kowalczyk-polenergia/LockFileSemaphore' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    environment: release-bot
     permissions:
       actions: write
-      contents: write
-      pull-requests: write
-      issues: write
+      contents: read
     steps:
+      - name: Generate release bot token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
       - uses: googleapis/release-please-action@v4
         id: release
         with:
           target-branch: main
+          token: ${{ steps.app-token.outputs.token }}
       - name: Test and publish the released commit
         if: steps.release.outputs.release_created == 'true'
         env:
