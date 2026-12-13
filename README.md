@@ -1,6 +1,6 @@
 # LockFileSemaphore
 
-Coordinate Python processes that agree to use the same lock file. The lock is created with exclusive file creation (`O_CREAT | O_EXCL`) and removed on release. Requires Python 3.10 or later and uses only the standard library.
+Coordinate Python processes that agree to use the same lock file. The lock is created with exclusive file creation (`O_CREAT | O_EXCL`) and removed on release. Requires Python 3.11 or later and uses only the standard library.
 
 ## Installation
 
