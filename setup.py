@@ -2,7 +2,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="LockFileSemaphore",
-    version="3.1.1",
+    version="3.1.2",
     author="Marcin Kowalczyk",
     license="MIT",
     project_urls={

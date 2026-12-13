@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.2](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/compare/v3.1.1...v3.1.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* expose project links and MIT license and require Python 3.11+ ([6556e21](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/commit/6556e211d4e1e1758191644338bf9eed3f3943140ef7e36369423b5f38bd38a4))
+
 ## [3.1.1](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/compare/v3.1.0...v3.1.1) (2026-12-12)
 
 
