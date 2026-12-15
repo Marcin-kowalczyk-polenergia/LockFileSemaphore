@@ -12,7 +12,7 @@ python -m pip install LockFileSemaphore
 
 **The default stale age increases from 60 to 300 seconds** for both `FileLock` and `begin_semaphore_ops`. A waiting process can still give up after 30 seconds. To retain the previous age threshold, explicitly pass `max_lock_age=60` to every participating caller.
 
-Timeouts use a monotonic clock. The final sleep is capped to the remaining wait. A permission denial while deleting an expired lock is retried within the wait budget. A persistent denial raises `PermissionError` on a failed cleanup at expiry. Other filesystem errors can propagate. A blocked filesystem operation can outlast the timeout.
+Timeouts use a monotonic clock. The final sleep is capped to the remaining wait. A permission denial while deleting an expired lock is retried within the wait budget. A persistent denial raises `PermissionError` on a failed cleanup at expiry. On Windows, access or sharing denials while inspecting a lock for stale recovery also use the remaining timeout. During release, a transient Windows denial gets up to three retries spaced 20 ms apart. Each retry checks the ownership token again. If release still fails, the descriptor is closed and the caller receives a `RuntimeError` with the filesystem error as its cause. Other filesystem errors can propagate. A blocked filesystem operation can outlast the timeout.
 
 ## Ownership in 3.1.0
 

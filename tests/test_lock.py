@@ -302,3 +302,117 @@ def test_two_cleaners_one_winner(path):
                 worker.terminate()
                 worker.join()
         results.close()
+
+
+def windows_sharing_error():
+    error = PermissionError("sharing violation")
+    error.winerror = 32
+    return error
+
+
+@pytest.mark.parametrize("operation", ["_snapshot", "_read_token"])
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_retry_stale_inspection(path, monkeypatch, clock, operation, fail_on):
+    age(path, 500)
+    original = getattr(core, operation)
+    calls = 0
+
+    def inspect(p):
+        nonlocal calls
+        calls += 1
+        if calls == fail_on:
+            raise windows_sharing_error()
+        return original(p)
+
+    monkeypatch.setattr(core, operation, inspect)
+    with FileLock(path, timeout=2, retry_interval=0.01):
+        assert calls > fail_on
+
+
+@pytest.mark.parametrize("budget", [0, 0.1])
+def test_persistent_inspection_denial(path, monkeypatch, clock, budget):
+    age(path, 500)
+    def denied(p):
+        raise windows_sharing_error()
+    monkeypatch.setattr(core, "_read_token", denied)
+    with pytest.raises(PermissionError, match="sharing violation"):
+        begin_semaphore_ops(path, timeout=budget, retry_interval=0.02)
+    assert path.exists()
+
+
+@pytest.mark.parametrize("operation", ["read", "remove"])
+@pytest.mark.parametrize("replacement", [False, True])
+def test_transient_release_denial(path, monkeypatch, operation, replacement):
+    fd = begin_semaphore_ops(path)
+    owner, name = (core, "_read_token") if operation == "read" else (core.os, "remove")
+    original = getattr(owner, name)
+    denied = False
+
+    def fail_once(p):
+        nonlocal denied
+        if not denied:
+            denied = True
+            raise windows_sharing_error()
+        return original(p)
+
+    def backoff(delay):
+        if replacement:
+            path.write_bytes(b"f" * 32)
+
+    monkeypatch.setattr(owner, name, fail_once)
+    monkeypatch.setattr(core, "time", SimpleNamespace(sleep=backoff))
+    end_semaphore_ops(path, fd)
+    assert denied
+    if replacement:
+        assert path.read_bytes() == b"f" * 32
+    else:
+        assert not path.exists()
+
+
+def _hold_reader(path, ready, finish):
+    with open(path, "rb"):
+        ready.set()
+        if not finish.wait(10):
+            raise RuntimeError("release did not encounter the sharing violation")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows delete sharing")
+def test_release_windows_reader(path, monkeypatch):
+    import multiprocessing
+    ctx = multiprocessing.get_context("spawn")
+    ready, finish = ctx.Event(), ctx.Event()
+    reader = ctx.Process(target=_hold_reader, args=(path, ready, finish))
+    fd = begin_semaphore_ops(path)
+    reader.start()
+    try:
+        assert ready.wait(10)
+        def unblock_reader(delay):
+            finish.set()
+            reader.join(10)
+            assert reader.exitcode == 0
+        monkeypatch.setattr(core, "time", SimpleNamespace(sleep=unblock_reader))
+        end_semaphore_ops(path, fd)
+        assert finish.is_set() and not path.exists()
+    finally:
+        finish.set()
+        reader.join(10)
+        if reader.is_alive():
+            reader.terminate()
+            reader.join()
+
+
+def test_persistent_windows_release_denial(path, monkeypatch):
+    fd = begin_semaphore_ops(path)
+    token = path.read_bytes()
+    error = windows_sharing_error()
+    def deny(p):
+        raise error
+    sleeps = []
+    monkeypatch.setattr(core.os, "remove", deny)
+    monkeypatch.setattr(core, "time", SimpleNamespace(sleep=sleeps.append))
+    with pytest.raises(RuntimeError) as failure:
+        end_semaphore_ops(path, fd)
+    assert failure.value.__cause__ is error
+    assert sleeps == [0.02] * 3 and path.read_bytes() == token
+    with pytest.raises(OSError):
+        os.fstat(fd)
