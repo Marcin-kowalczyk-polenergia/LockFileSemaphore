@@ -360,7 +360,7 @@ def test_transient_release_denial(path, monkeypatch, operation, replacement):
             path.write_bytes(b"f" * 32)
 
     monkeypatch.setattr(owner, name, fail_once)
-    monkeypatch.setattr(core, "time", SimpleNamespace(sleep=backoff))
+    monkeypatch.setattr(core, "time", SimpleNamespace(sleep=backoff, monotonic=time.monotonic))
     end_semaphore_ops(path, fd)
     assert denied
     if replacement:
@@ -390,7 +390,7 @@ def test_release_windows_reader(path, monkeypatch):
             finish.set()
             reader.join(10)
             assert reader.exitcode == 0
-        monkeypatch.setattr(core, "time", SimpleNamespace(sleep=unblock_reader))
+        monkeypatch.setattr(core, "time", SimpleNamespace(sleep=unblock_reader, monotonic=time.monotonic))
         end_semaphore_ops(path, fd)
         assert finish.is_set() and not path.exists()
     finally:
@@ -401,18 +401,27 @@ def test_release_windows_reader(path, monkeypatch):
             reader.join()
 
 
-def test_persistent_windows_release_denial(path, monkeypatch):
+def test_persistent_windows_release_denial(path, monkeypatch, clock):
     fd = begin_semaphore_ops(path)
     token = path.read_bytes()
     error = windows_sharing_error()
     def deny(p):
         raise error
-    sleeps = []
+    clock.delay = 0.09
     monkeypatch.setattr(core.os, "remove", deny)
-    monkeypatch.setattr(core, "time", SimpleNamespace(sleep=sleeps.append))
     with pytest.raises(RuntimeError) as failure:
         end_semaphore_ops(path, fd)
     assert failure.value.__cause__ is error
-    assert sleeps == [0.02] * 3 and path.read_bytes() == token
+    assert clock.draws == [(0.025, 0.100)] * len(clock.sleeps)
+    assert clock.sleeps[:-1] == [0.09] * 11
+    assert clock.sleeps[-1] == pytest.approx(0.01)
+    assert clock.now == pytest.approx(1.0)
+    assert path.read_bytes() == token
     with pytest.raises(OSError):
         os.fstat(fd)
+
+
+def test_uncontended_release_has_no_retry_delay(path, clock):
+    fd = begin_semaphore_ops(path)
+    end_semaphore_ops(path, fd)
+    assert not clock.sleeps and not clock.draws

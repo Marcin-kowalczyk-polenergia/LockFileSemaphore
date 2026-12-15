@@ -196,7 +196,8 @@ def end_semaphore_ops(path: str | Path, LockID: int, verbose: bool = False):
         # Close before unlinking, including on Windows. Compare the original
         # token with the current path as late as possible.
         os.close(LockID)
-        for attempt in range(4):
+        deadline = time.monotonic() + 1.0
+        while True:
             try:
                 if _read_token(path) != token:
                     if verbose:
@@ -209,9 +210,10 @@ def end_semaphore_ops(path: str | Path, LockID: int, verbose: bool = False):
                     print(f"Lock file already removed: {path}")
                 return
             except PermissionError as exc:
-                if attempt == 3 or not _windows_access_denied(exc):
+                remaining = deadline - time.monotonic()
+                if not _windows_access_denied(exc) or remaining <= 0:
                     raise
-                time.sleep(0.02)
+                time.sleep(min(random.uniform(0.025, 0.100), remaining))
         if verbose:
             print(f"Lock released: {path}")
     except OSError as e:
