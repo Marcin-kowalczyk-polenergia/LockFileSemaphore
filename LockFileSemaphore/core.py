@@ -43,7 +43,11 @@ def _read_token(path):
 
 def _windows_access_denied(error):
     # Windows may report access denied, sharing violation, or lock violation.
-    return getattr(error, "winerror", None) in (5, 32, 33)
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        return winerror in (5, 32, 33)
+    # The Windows C runtime can report a sharing denial with errno alone.
+    return sys.platform == "win32" and error.errno == EACCES
 
 
 def _recognized(data):

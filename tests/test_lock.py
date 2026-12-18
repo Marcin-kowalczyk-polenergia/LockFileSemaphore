@@ -329,6 +329,55 @@ def test_retry_stale_inspection(path, monkeypatch, clock, operation, fail_on):
         assert calls > fail_on
 
 
+def test_retry_windows_token_read_without_winerror(path, monkeypatch, clock):
+    age(path, 500)
+    original = core._read_token
+    error = PermissionError(errno.EACCES, "access denied")
+    assert getattr(error, "winerror", None) is None
+    monkeypatch.setattr(core, "sys", SimpleNamespace(platform="win32"))
+
+    def read_token(p):
+        if not clock.sleeps:
+            raise error
+        return original(p)
+
+    monkeypatch.setattr(core, "_read_token", read_token)
+    with FileLock(path, timeout=2, retry_interval=0.02):
+        assert clock.sleeps[0] == 0.02
+
+
+@pytest.mark.parametrize(("platform", "errnum", "winerror"), [
+    ("linux", errno.EACCES, None),
+    ("win32", errno.EPERM, None),
+    ("win32", errno.EACCES, 87),
+])
+def test_other_permission_errors_are_not_retried(monkeypatch, platform, errnum, winerror):
+    error = PermissionError(errnum, "denied")
+    if winerror is not None:
+        error.winerror = winerror
+    monkeypatch.setattr(core, "sys", SimpleNamespace(platform=platform))
+    assert not core._windows_access_denied(error)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows file sharing")
+def test_acquire_after_exclusive_reader_closes(path, clock):
+    import _winapi
+    from contextlib import ExitStack
+
+    age(path, 500)
+    with ExitStack() as reader:
+        handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0,
+                                    _winapi.OPEN_EXISTING, 0, 0)
+        reader.callback(_winapi.CloseHandle, handle)
+        with pytest.raises(PermissionError):
+            core._read_token(path)
+        # Release the real handle on the first retry, without relying on timing.
+        clock.callback = reader.close
+        with FileLock(path, timeout=2, retry_interval=0.02):
+            assert clock.sleeps[0] == 0.02
+    assert not path.exists()
+
+
 @pytest.mark.parametrize("budget", [0, 0.1])
 def test_persistent_inspection_denial(path, monkeypatch, clock, budget):
     age(path, 500)
