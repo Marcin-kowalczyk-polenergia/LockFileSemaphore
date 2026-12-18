@@ -41,6 +41,15 @@ def _read_token(path):
         return stream.read(33)  # Reject extra bytes without reading a large file.
 
 
+def _windows_access_denied(error):
+    # Windows may report access denied, sharing violation, or lock violation.
+    winerror = getattr(error, "winerror", None)
+    if winerror is not None:
+        return winerror in (5, 32, 33)
+    # The Windows C runtime can report a sharing denial with errno alone.
+    return sys.platform == "win32" and error.errno == EACCES
+
+
 def _recognized(data):
     # 3.0.2 used an empty file. Never reclaim arbitrary nonempty content.
     return not data or (len(data) == 32 and
@@ -125,6 +134,7 @@ def begin_semaphore_ops(
             break
 
         if max_lock_age is not None:
+            before = None
             try:
                 before = _snapshot(path)
                 if before != denied_snapshot:
@@ -161,6 +171,10 @@ def begin_semaphore_ops(
                             continue
                 else:
                     denied = None
+            except PermissionError as exc:
+                if not _windows_access_denied(exc):
+                    raise
+                denied, denied_snapshot = exc, before
             except FileNotFoundError:
                 # The owner or a competing cleaner already removed the file.
                 denied = None
@@ -186,16 +200,24 @@ def end_semaphore_ops(path: str | Path, LockID: int, verbose: bool = False):
         # Close before unlinking, including on Windows. Compare the original
         # token with the current path as late as possible.
         os.close(LockID)
-        try:
-            if _read_token(path) != token:
+        deadline = time.monotonic() + 1.0
+        while True:
+            try:
+                if _read_token(path) != token:
+                    if verbose:
+                        print(f"Lock ownership changed, leaving file intact: {path}")
+                    return
+                os.remove(path)
+                break
+            except FileNotFoundError:
                 if verbose:
-                    print(f"Lock ownership changed, leaving file intact: {path}")
+                    print(f"Lock file already removed: {path}")
                 return
-            os.remove(path)
-        except FileNotFoundError:
-            if verbose:
-                print(f"Lock file already removed: {path}")
-            return
+            except PermissionError as exc:
+                remaining = deadline - time.monotonic()
+                if not _windows_access_denied(exc) or remaining <= 0:
+                    raise
+                time.sleep(min(random.uniform(0.025, 0.100), remaining))
         if verbose:
             print(f"Lock released: {path}")
     except OSError as e:

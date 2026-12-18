@@ -302,3 +302,175 @@ def test_two_cleaners_one_winner(path):
                 worker.terminate()
                 worker.join()
         results.close()
+
+
+def windows_sharing_error():
+    error = PermissionError("sharing violation")
+    error.winerror = 32
+    return error
+
+
+@pytest.mark.parametrize("operation", ["_snapshot", "_read_token"])
+@pytest.mark.parametrize("fail_on", [1, 2])
+def test_retry_stale_inspection(path, monkeypatch, clock, operation, fail_on):
+    age(path, 500)
+    original = getattr(core, operation)
+    calls = 0
+
+    def inspect(p):
+        nonlocal calls
+        calls += 1
+        if calls == fail_on:
+            raise windows_sharing_error()
+        return original(p)
+
+    monkeypatch.setattr(core, operation, inspect)
+    with FileLock(path, timeout=2, retry_interval=0.01):
+        assert calls > fail_on
+
+
+def test_retry_windows_token_read_without_winerror(path, monkeypatch, clock):
+    age(path, 500)
+    original = core._read_token
+    error = PermissionError(errno.EACCES, "access denied")
+    assert getattr(error, "winerror", None) is None
+    monkeypatch.setattr(core, "sys", SimpleNamespace(platform="win32"))
+
+    def read_token(p):
+        if not clock.sleeps:
+            raise error
+        return original(p)
+
+    monkeypatch.setattr(core, "_read_token", read_token)
+    with FileLock(path, timeout=2, retry_interval=0.02):
+        assert clock.sleeps[0] == 0.02
+
+
+@pytest.mark.parametrize(("platform", "errnum", "winerror"), [
+    ("linux", errno.EACCES, None),
+    ("win32", errno.EPERM, None),
+    ("win32", errno.EACCES, 87),
+])
+def test_other_permission_errors_are_not_retried(monkeypatch, platform, errnum, winerror):
+    error = PermissionError(errnum, "denied")
+    if winerror is not None:
+        error.winerror = winerror
+    monkeypatch.setattr(core, "sys", SimpleNamespace(platform=platform))
+    assert not core._windows_access_denied(error)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows file sharing")
+def test_acquire_after_exclusive_reader_closes(path, clock):
+    import _winapi
+    from contextlib import ExitStack
+
+    age(path, 500)
+    with ExitStack() as reader:
+        handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0,
+                                    _winapi.OPEN_EXISTING, 0, 0)
+        reader.callback(_winapi.CloseHandle, handle)
+        with pytest.raises(PermissionError):
+            core._read_token(path)
+        # Release the real handle on the first retry, without relying on timing.
+        clock.callback = reader.close
+        with FileLock(path, timeout=2, retry_interval=0.02):
+            assert clock.sleeps[0] == 0.02
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("budget", [0, 0.1])
+def test_persistent_inspection_denial(path, monkeypatch, clock, budget):
+    age(path, 500)
+    def denied(p):
+        raise windows_sharing_error()
+    monkeypatch.setattr(core, "_read_token", denied)
+    with pytest.raises(PermissionError, match="sharing violation"):
+        begin_semaphore_ops(path, timeout=budget, retry_interval=0.02)
+    assert path.exists()
+
+
+@pytest.mark.parametrize("operation", ["read", "remove"])
+@pytest.mark.parametrize("replacement", [False, True])
+def test_transient_release_denial(path, monkeypatch, operation, replacement):
+    fd = begin_semaphore_ops(path)
+    owner, name = (core, "_read_token") if operation == "read" else (core.os, "remove")
+    original = getattr(owner, name)
+    denied = False
+
+    def fail_once(p):
+        nonlocal denied
+        if not denied:
+            denied = True
+            raise windows_sharing_error()
+        return original(p)
+
+    def backoff(delay):
+        if replacement:
+            path.write_bytes(b"f" * 32)
+
+    monkeypatch.setattr(owner, name, fail_once)
+    monkeypatch.setattr(core, "time", SimpleNamespace(sleep=backoff, monotonic=time.monotonic))
+    end_semaphore_ops(path, fd)
+    assert denied
+    if replacement:
+        assert path.read_bytes() == b"f" * 32
+    else:
+        assert not path.exists()
+
+
+def _hold_reader(path, ready, finish):
+    with open(path, "rb"):
+        ready.set()
+        if not finish.wait(10):
+            raise RuntimeError("release did not encounter the sharing violation")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires native Windows delete sharing")
+def test_release_windows_reader(path, monkeypatch):
+    import multiprocessing
+    ctx = multiprocessing.get_context("spawn")
+    ready, finish = ctx.Event(), ctx.Event()
+    reader = ctx.Process(target=_hold_reader, args=(path, ready, finish))
+    fd = begin_semaphore_ops(path)
+    reader.start()
+    try:
+        assert ready.wait(10)
+        def unblock_reader(delay):
+            finish.set()
+            reader.join(10)
+            assert reader.exitcode == 0
+        monkeypatch.setattr(core, "time", SimpleNamespace(sleep=unblock_reader, monotonic=time.monotonic))
+        end_semaphore_ops(path, fd)
+        assert finish.is_set() and not path.exists()
+    finally:
+        finish.set()
+        reader.join(10)
+        if reader.is_alive():
+            reader.terminate()
+            reader.join()
+
+
+def test_persistent_windows_release_denial(path, monkeypatch, clock):
+    fd = begin_semaphore_ops(path)
+    token = path.read_bytes()
+    error = windows_sharing_error()
+    def deny(p):
+        raise error
+    clock.delay = 0.09
+    monkeypatch.setattr(core.os, "remove", deny)
+    with pytest.raises(RuntimeError) as failure:
+        end_semaphore_ops(path, fd)
+    assert failure.value.__cause__ is error
+    assert clock.draws == [(0.025, 0.100)] * len(clock.sleeps)
+    assert clock.sleeps[:-1] == [0.09] * 11
+    assert clock.sleeps[-1] == pytest.approx(0.01)
+    assert clock.now == pytest.approx(1.0)
+    assert path.read_bytes() == token
+    with pytest.raises(OSError):
+        os.fstat(fd)
+
+
+def test_uncontended_release_has_no_retry_delay(path, clock):
+    fd = begin_semaphore_ops(path)
+    end_semaphore_ops(path, fd)
+    assert not clock.sleeps and not clock.draws
