@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.3](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/compare/v3.1.2...v3.1.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* retry Windows sharing conflicts during lock inspection and release ([ee6e5c8](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/commit/ee6e5c872277bc65e79c583ec5893ada114b5356a863a215cfcf173c044de81f))
+
 ## [3.1.2](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/compare/v3.1.1...v3.1.2) (2026-12-13)
 
 
