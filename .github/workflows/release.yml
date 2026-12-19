@@ -14,6 +14,11 @@ permissions:
 
 jobs:
   build:
+    # The tagged dispatch tests and publishes the release bot's squash commit.
+    if: >-
+      github.event_name != 'push' ||
+      github.actor != 'mk-polenergia-release-bot[bot]' ||
+      !startsWith(github.event.head_commit.message, 'chore(main): release ')
     outputs:
       source_sha: ${{ steps.source.outputs.sha }}
     runs-on: ubuntu-24.04
@@ -107,7 +112,9 @@ jobs:
   ci-passed:
     name: ci-passed
     needs: [build, test]
-    if: ${{ always() }}
+    # A skipped build is intentional only on the duplicate main push.
+    # PRs must still report a failed gate if a required job fails or skips.
+    if: always() && (github.event_name != 'push' || needs.build.result != 'skipped')
     runs-on: ubuntu-24.04
     steps:
       - name: Require the build and every matrix test to pass
