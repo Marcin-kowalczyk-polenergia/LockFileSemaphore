@@ -1,4 +1,6 @@
 import errno
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 import os
 import subprocess
@@ -24,6 +26,40 @@ def age(path, seconds):
 def test_defaults(path):
     lock = FileLock(path)
     assert (lock.timeout, lock.retry_interval, lock.max_lock_age) == (30, 1, 300)
+
+
+@pytest.mark.parametrize("name", ["timeout", "retry_interval"])
+@pytest.mark.parametrize("value,error", [
+    ("0.1", TypeError), (True, TypeError), (None, TypeError), (1j, TypeError),
+    (float("nan"), ValueError), (float("inf"), ValueError),
+    (-float("inf"), ValueError), (10**400, ValueError),
+    (Decimal("-1e-500"), ValueError),
+])
+def test_invalid_timing_has_no_filesystem_side_effects(tmp_path, name, value, error):
+    path = tmp_path / "new-directory" / "report.lock"
+    with pytest.raises(error, match=name):
+        with FileLock(path, **{name: value}):
+            pytest.fail("invalid timing allowed a lock to be acquired")
+    assert not path.parent.exists()
+
+
+def test_negative_retry_rejected_even_when_lock_is_free(path):
+    with pytest.raises(ValueError, match="retry_interval"):
+        begin_semaphore_ops(path, retry_interval=-0.1)
+    assert not path.exists()
+
+
+def test_finite_numeric_seconds_keep_nonblocking_behavior(path):
+    with FileLock(path, timeout=Fraction(-1, 2), retry_interval=Decimal("0")):
+        with pytest.raises(TimeoutError):
+            begin_semaphore_ops(path, timeout=Decimal("0"), retry_interval=Fraction(1, 10))
+
+
+def test_nan_timeout_on_busy_lock_never_sleeps(path, monkeypatch):
+    with FileLock(path):
+        monkeypatch.setattr(core.time, "sleep", lambda _: pytest.fail("unexpected retry"))
+        with pytest.raises(ValueError, match="timeout"):
+            begin_semaphore_ops(path, timeout=float("nan"), max_lock_age=None)
 
 
 def test_manual_api(path):

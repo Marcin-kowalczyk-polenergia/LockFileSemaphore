@@ -58,6 +58,13 @@ finally:
 
 ## Choosing a policy
 
+Both `timeout` and `retry_interval` accept real numbers of seconds, including
+`Decimal` and `Fraction`, that fit in a finite Python float. A finite negative
+timeout still makes an immediate acquisition attempt. A retry interval of zero
+is valid. Negative retry intervals, NaN and infinity raise `ValueError`.
+Booleans, strings and other non-real inputs raise `TypeError`. Acquisition
+validates these settings before creating the lock directory or file.
+
 - `timeout` controls how long a caller waits for acquisition. A busy lock normally raises `TimeoutError` when the wait expires. Use zero for an immediate attempt.
 - `retry_interval` controls the delay between attempts, in seconds.
 - `max_lock_age` controls when the **waiting caller** may delete an existing lock. Age is measured from the file's modification time. The owner does not refresh it.
