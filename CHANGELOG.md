@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.1.4](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/compare/v3.1.3...v3.1.4) (2026-12-20)
+
+
+### Bug Fixes
+
+* validate lock timing before acquisition ([8640423](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/commit/864042342992e0f8425a9357fce663b6570f1419784447fe3a102d1a09a6f6a0))
+
 ## [3.1.3](https://github.com/Marcin-kowalczyk-polenergia/LockFileSemaphore/compare/v3.1.2...v3.1.3) (2026-12-18)
 
 
