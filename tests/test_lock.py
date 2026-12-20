@@ -30,7 +30,8 @@ def test_defaults(path):
 
 @pytest.mark.parametrize("name", ["timeout", "retry_interval"])
 @pytest.mark.parametrize("value,error", [
-    ("0.1", TypeError), (True, TypeError), (None, TypeError), (1j, TypeError),
+    ("0.1", TypeError), (True, TypeError), (False, TypeError),
+    (None, TypeError), (1j, TypeError),
     (float("nan"), ValueError), (float("inf"), ValueError),
     (-float("inf"), ValueError), (10**400, ValueError),
     (Decimal("-1e-500"), ValueError),
