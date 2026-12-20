@@ -23,12 +23,15 @@ Usage Example:
         pass
 """
 
+import math
 import os
 import random
 import sys
 from uuid import uuid4
 import time
+from decimal import Decimal
 from errno import EACCES, EEXIST
+from numbers import Real
 from pathlib import Path
 
 # Keep the original value even if another writer edits the same file in place.
@@ -97,6 +100,20 @@ def _expired(snapshot, max_age):
     return time.time_ns() - snapshot[2] > max_age * 1_000_000_000
 
 
+def _finite_seconds(value, name):
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        raise TypeError(f"{name} must be a real number of seconds")
+    try:
+        seconds = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{name} must be representable as finite seconds") from exc
+    if not math.isfinite(seconds):
+        raise ValueError(f"{name} must be finite")
+    if seconds == 0 and value != 0:
+        raise ValueError(f"{name} is too small to represent in seconds")
+    return seconds
+
+
 def begin_semaphore_ops(
     path: str | Path,
     timeout: float = 30,
@@ -104,6 +121,11 @@ def begin_semaphore_ops(
     max_lock_age: float | None = 300,
     verbose: bool = False
 ):
+    timeout = _finite_seconds(timeout, "timeout")
+    retry_interval = _finite_seconds(retry_interval, "retry_interval")
+    if retry_interval < 0:
+        raise ValueError("retry_interval must be non-negative")
+
     path = str(path)
     ensure_directory_exists(path)
     flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0)
