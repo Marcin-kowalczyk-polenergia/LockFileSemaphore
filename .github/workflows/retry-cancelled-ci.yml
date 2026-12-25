@@ -1,0 +1,73 @@
+name: Retry cancelled CI
+on:
+  workflow_run:
+    workflows: ['Test and release']
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    # GitHub's default is 50 reruns per run. Using all 100 requires a limit increase.
+    if: >-
+      github.event.workflow_run.run_attempt <= 50 &&
+      (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'failure') &&
+      github.event.workflow_run.path == '.github/workflows/release.yml'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    concurrency:
+      group: retry-cancelled-ci-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    steps:
+      - name: Retry the cancelled work on the original run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          from itertools import count
+          from pathlib import Path
+
+          run = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["workflow_run"]
+          actions = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions"
+          target = f"{actions}/runs/{run['id']}"
+          attempt = run["run_attempt"]
+
+          def get(endpoint):
+              return json.loads(subprocess.check_output(["gh", "api", endpoint]))
+
+          def still_current():
+              latest = get(target)
+              return latest["status"] == "completed" and latest["run_attempt"] == attempt
+
+          jobs = []
+          for page in count(1):
+              batch = get(f"{target}/attempts/{attempt}/jobs?per_page=100&page={page}")["jobs"]
+              jobs.extend(batch)
+              if len(batch) < 100:
+                  break
+          cancelled = [job["id"] for job in jobs if job["conclusion"] == "cancelled"]
+
+          if len(cancelled) == 1:
+              endpoint = f"{actions}/jobs/{cancelled[0]}/rerun"
+          elif cancelled and any(job["conclusion"] == "failure" for job in jobs):
+              # Includes matrix cancellations and the ci-passed gate that failed on them.
+              endpoint = f"{target}/rerun-failed-jobs"
+          elif cancelled or run["conclusion"] == "cancelled":
+              # Several jobs were cancelled with no failed job to select, or the run
+              # was cancelled before GitHub recorded an individual cancelled job.
+              endpoint = f"{target}/rerun"
+          else:
+              print("This attempt has no cancellations.")
+              raise SystemExit(0)
+
+          if still_current():
+              print(f"Retrying run {run['id']} after attempt {attempt} via {endpoint}.", flush=True)
+              result = subprocess.run(["gh", "api", "--method", "POST", endpoint])
+              if result.returncode and still_current():
+                  raise SystemExit(result.returncode)
+          else:
+              print("A newer attempt is already underway or has finished.")
