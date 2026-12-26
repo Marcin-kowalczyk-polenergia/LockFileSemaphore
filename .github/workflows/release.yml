@@ -100,11 +100,11 @@ jobs:
       - run: python -m pip check
       - name: Test installed wheel
         if: matrix.format == 'whl'
-        run: python -I -m pytest -q -rs tests
+        run: python -I -m pytest -q -rs tests ci
       - name: Test installed source distribution using its packaged tests
         if: matrix.format == 'tar.gz'
         run: |
-          python -I -m pytest -q -rs tests/test_release.py
+          python -I -m pytest -q -rs ci/test_release.py
           source_dir=$(mktemp -d)
           tar -xzf dist/*.tar.gz -C "$source_dir" --strip-components=1
           cd "$source_dir"

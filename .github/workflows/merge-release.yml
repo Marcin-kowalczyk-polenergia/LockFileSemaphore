@@ -51,10 +51,10 @@ jobs:
             jq -e '.behind_by == 0 and .ahead_by > 0' >/dev/null
           gh api "$api/pulls/$number/files?per_page=100" |
             jq -e --arg v "$version" '
-              (map(.filename) | sort) == [".release-please-manifest.json","CHANGELOG.md","setup.py"] and
+              (map(.filename) | sort) == [".release-please-manifest.json","CHANGELOG.md","pyproject.toml"] and
               all(.[]; .status == "modified") and
-              any(.[]; .filename == "setup.py" and .additions == 1 and .deletions == 1 and
-                (.patch | split("\n") | index("+    version=\"" + $v + "\",") != null)) and
+              any(.[]; .filename == "pyproject.toml" and .additions == 1 and .deletions == 1 and
+                (.patch | split("\n") | index("+version = \"" + $v + "\"") != null)) and
               any(.[]; .filename == ".release-please-manifest.json" and .additions == 1 and .deletions == 1 and
                 (.patch | split("\n") | index("+  \".\": \"" + $v + "\"") != null))' >/dev/null
           echo "number=$number" >> "$GITHUB_OUTPUT"
