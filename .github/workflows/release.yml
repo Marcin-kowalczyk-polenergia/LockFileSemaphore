@@ -21,7 +21,7 @@ jobs:
       !startsWith(github.event.head_commit.message, 'chore(main): release ')
     outputs:
       source_sha: ${{ steps.source.outputs.sha }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-2025, macos-15, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-26.04-arm, windows-latest, macos-latest, macos-26-intel]
         python: ['3.11', '3.12', '3.13', '3.14', '3.15']
     runs-on: ${{ matrix.os }}
     defaults:
@@ -101,7 +101,7 @@ jobs:
     # A skipped build is intentional only on the duplicate main push.
     # PRs must still report a failed gate if a required job fails or skips.
     if: always() && (github.event_name != 'push' || needs.build.result != 'skipped')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - name: Require the build and every matrix test to pass
         env:
@@ -114,7 +114,7 @@ jobs:
   publish:
     needs: [build, test]
     if: github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && github.ref == 'refs/heads/main' && github.repository == 'Marcin-kowalczyk-polenergia/LockFileSemaphore'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
