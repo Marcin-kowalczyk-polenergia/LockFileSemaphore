@@ -8,6 +8,10 @@ Coordinate Python processes that agree to use the same lock file. The lock is cr
 python -m pip install LockFileSemaphore
 ```
 
+Building from source requires setuptools 77.0.3 or later. The source
+distribution includes the lock and ownership tests. The wheel and source
+distribution both declare the MIT license using SPDX metadata.
+
 ## Upgrading from 3.0.2
 
 **The default stale age increases from 60 to 300 seconds** for both `FileLock` and `begin_semaphore_ops`. A waiting process can still give up after 30 seconds. To retain the previous age threshold, explicitly pass `max_lock_age=60` to every participating caller.

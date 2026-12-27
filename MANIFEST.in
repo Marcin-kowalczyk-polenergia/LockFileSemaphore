@@ -1,3 +1,1 @@
 recursive-include tests *.py
-exclude tests/test_release.py
-prune .github
